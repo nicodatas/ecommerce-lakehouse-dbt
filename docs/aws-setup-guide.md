@@ -1,29 +1,25 @@
-# Guía Paso a Paso: Conectar el Proyecto a tu AWS Free Tier ($0 Costo)
+# AWS S3 Free Tier & Least-Privilege IAM Setup Guide
 
-Esta guía está diseñada para que conectes este proyecto a tu cuenta de **AWS Free Tier** (solo S3 + IAM con privilegio mínimo), saques capturas reales para tu GitHub/portfolio y luego limpies el bucket antes de que venza tu Free Tier en enero sin generar ningún cargo.
-
----
-
-## Paso 1: Crear el Bucket de S3 (2 minutos)
-
-1. Entrá a la consola de AWS → buscá **S3** → clic en **Create bucket**.
-2. **AWS Region:** elegí `us-east-1` (N. Virginia).
-3. **Bucket name:** poné un nombre único en minúsculas, por ejemplo:  
-   `nicolas-ecommerce-lakehouse-2026`
-4. Dejá **Block all public access** activado (✅ recomendado por seguridad).
-5. Clic en **Create bucket**.
-
-*(Costo: $0 dentro del Free Tier de S3 — nuestros 2 batches ocupan menos de 200 KB en total).*
+This guide walks through connecting the pipeline to a real **AWS S3** bucket using a least-privilege IAM user (`$0` within AWS Free Tier — 3 batches total under 300 KB), running `dbt build --target s3` via DuckDB's `credential_chain`, and cleaning up resources safely afterward.
 
 ---
 
-## Paso 2: Crear un Usuario IAM con Privilegio Mínimo (3 minutos)
+## Step 1: Create a Private S3 Bucket
 
-Nunca uses las claves de tu cuenta *root*. Creá un usuario IAM con permiso **solo** para ese bucket:
+1. Open the AWS Console -> **S3** -> **Create bucket**.
+2. **AWS Region:** Select your preferred region (for example, `us-east-2` US East Ohio) and note the exact region code for `.env`.
+3. **Bucket name:** Choose a globally unique lowercase name (e.g., `nicolas-ecommerce-lakehouse-2026`).
+4. Keep **Block all public access** enabled and default server-side encryption (SSE-S3) enabled.
+5. Click **Create bucket**.
 
-1. En AWS Console buscá **IAM** → menú izquierdo **Users** → **Create user**.
-2. **User name:** `ecommerce-lakehouse-bot` → clic en **Next**.
-3. En **Permissions options**, elegí **Attach policies directly** → clic en **Create policy** (se abre en otra pestaña) → pestaña **JSON** y pegá esto (reemplazando `TU-BUCKET-AQUI` por el nombre exacto de tu bucket):
+---
+
+## Step 2: Create a Least-Privilege IAM Policy & User
+
+Never use AWS root account credentials. Create a dedicated programmatic IAM user scoped **strictly** to the lakehouse prefixes (`raw/ecommerce/*` and `_manifests/*`) over HTTPS only:
+
+1. Open **IAM** -> **Policies** -> **Create policy** -> **JSON** tab.
+2. Paste the policy below, replacing `YOUR-BUCKET-NAME` with your exact bucket name:
 
 ```json
 {
@@ -67,61 +63,74 @@ Nunca uses las claves de tu cuenta *root*. Creá un usuario IAM con permiso **so
 }
 ```
 
-4. Guardá la política como `EcommerceLakehouseS3Only`, volvé a la pestaña del usuario, refrescá las políticas, marcá `EcommerceLakehouseS3Only` y finalizá **Create user**.
-5. Entrá al usuario `ecommerce-lakehouse-bot` → pestaña **Security credentials** → **Access keys** → **Create access key** → elegí **Local code** → creá y copiá tu `Access key` y `Secret access key`.
+> **Security notes:** `s3:DeleteObject` is intentionally omitted so the ingestion user cannot delete historical data. `s3:GetObject` also authorizes `HeadObject` calls used for SHA-256 skip-if-unchanged checks.
+
+3. Save the policy as `EcommerceLakehouseS3Only`.
+4. Go to **IAM** -> **Users** -> **Create user** (e.g., `ecommerce-lakehouse-bot`) -> **Attach policies directly** -> select `EcommerceLakehouseS3Only`.
+5. Open the user -> **Security credentials** -> **Create access key** -> **Local code** -> copy the `Access key ID` and `Secret access key`.
 
 ---
 
-## Paso 3: Configurar `.env` (nunca se sube a GitHub)
+## Step 3: Configure `.env` (Never Commit to Git)
 
-1. En la raíz del proyecto, copiá `.env.example` a `.env`.
-2. Completá tus valores reales en `.env`:
+Copy `.env.example` to `.env` (already listed in `.gitignore`) and fill in your values:
 
 ```env
 PIPELINE_MODE=s3
 DBT_TARGET=s3
 DATA_DIR=data
-DBT_RAW_PATH=s3://nicolas-ecommerce-lakehouse-2026/raw/ecommerce
+DBT_RAW_PATH=s3://your-bucket-name/raw/ecommerce
 DUCKDB_PATH=data/warehouse/ecommerce_s3.duckdb
 AWS_ACCESS_KEY_ID=AKIA...
 AWS_SECRET_ACCESS_KEY=...
-AWS_REGION=us-east-1
-S3_BUCKET=nicolas-ecommerce-lakehouse-2026
+AWS_REGION=us-east-2
+S3_BUCKET=your-bucket-name
 S3_PREFIX=raw/ecommerce
 ```
 
-> Verificá que `.env` figura en `.gitignore` para que jamás se suban claves a GitHub.
+> DuckDB's `s3` profile uses `provider: credential_chain` (`httpfs` + `aws` extensions), so it automatically picks up exported environment variables, `~/.aws/credentials`, STS session tokens (`AWS_SESSION_TOKEN`), or IAM Roles without hardcoding static secrets in `profiles.yml`.
 
 ---
 
-## Paso 4: Correr el Pipeline contra AWS S3 (Windows PowerShell)
+## Step 4: Run the Pipeline Against AWS S3
+
+### Windows PowerShell
 
 ```powershell
-# Cargar variables del .env en tu sesión actual de PowerShell
+# Load .env variables into the current shell session
 Get-Content .env | Where-Object { $_ -match '=' -and $_ -notmatch '^#' } | ForEach-Object {
     $k, $v = $_ -split '=', 2
     [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim(), "Process")
 }
-$env:DBT_TARGET = "s3"
-$env:DBT_RAW_PATH = "s3://$env:S3_BUCKET/$env:S3_PREFIX"
 
-# Batch 1 (carga inicial -> sube Parquet a S3 y dbt lee directo desde S3 vía DuckDB httpfs)
-uv run python -m ecommerce_lakehouse.ingest --mode s3 --batch-date 2026-11-01
-uv run dbt build --project-dir dbt_project --profiles-dir dbt_project --target s3
+# Run 3 consecutive batches (uploads Parquet + _manifests/ to S3; dbt queries S3 via DuckDB httpfs)
+foreach ($d in @("2026-11-01", "2026-11-02", "2026-11-03")) {
+    uv run python -m ecommerce_lakehouse.ingest --mode s3 --batch-date $d
+    uv run dbt build --project-dir dbt_project --profiles-dir dbt_project --target s3
+}
 
-# Batch 2 (incremental + SCD Type 2 -> sube nuevo partition a S3 y dbt actualiza marts y snapshot)
-uv run python -m ecommerce_lakehouse.ingest --mode s3 --batch-date 2026-11-02
-uv run dbt build --project-dir dbt_project --profiles-dir dbt_project --target s3
+# Inspect DuckDB execution audit & warehouse summary
+uv run python -m ecommerce_lakehouse.audit --db-path data/warehouse/ecommerce_s3.duckdb
+```
+
+### Linux / macOS
+
+```bash
+set -a && source .env && set +a
+
+for d in 2026-11-01 2026-11-02 2026-11-03; do
+  uv run python -m ecommerce_lakehouse.ingest --mode s3 --batch-date "$d"
+  uv run dbt build --project-dir dbt_project --profiles-dir dbt_project --target s3
+done
+
+uv run python -m ecommerce_lakehouse.audit --db-path data/warehouse/ecommerce_s3.duckdb
 ```
 
 ---
 
-## Paso 5: Evidencia para tu GitHub y Limpieza antes de Enero
+## Step 5: Cleanup After Testing (Zero Ongoing Cost)
 
-1. **Capturas recomendadas para guardar en `assets/` del repo:**
-   - Consola de AWS S3 mostrando las particiones `raw/ecommerce/orders/ingest_date=2026-11-01/` y `2026-11-02/`.
-   - El grafo de linaje de `dbt docs` (corré primero `uv run dbt docs generate --project-dir dbt_project --profiles-dir dbt_project --target s3` y luego `uv run dbt docs serve --project-dir dbt_project --profiles-dir dbt_project --target s3` para sacar captura del DAG `raw → stg → int → marts + snap_customers`).
-2. **Limpieza antes de que venza el Free Tier en enero:**
-   - En AWS S3: seleccioná el bucket → **Empty** → **Delete**.
-   - En AWS IAM: desactivá/borrá el Access Key de `ecommerce-lakehouse-bot`.
-   - **El repositorio y GitHub Actions CI seguirán funcionando 100% gratis en modo `--mode local` para siempre.**
+Before your AWS Free Tier ends:
+1. In **S3**: select your bucket -> **Empty** -> **Delete**.
+2. In **IAM**: deactivate and delete the access key for `ecommerce-lakehouse-bot`.
+3. Local mode (`--mode local` / `--target local`) and GitHub Actions CI continue to run 100% offline and free forever.
