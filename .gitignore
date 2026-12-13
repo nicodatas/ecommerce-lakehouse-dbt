@@ -1,0 +1,25 @@
+# Environments & Secrets
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local Data & DuckDB Warehouse Artifacts
+data/
+*.duckdb
+*.duckdb.wal
+
+# dbt Build Artifacts
+dbt_project/target/
+dbt_project/dbt_packages/
+dbt_project/logs/
+dbt_project/.user.yml
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.superpowers/
+docs/superpowers/

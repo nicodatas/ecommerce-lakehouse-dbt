@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ecommerce-lakehouse-dbt"
+version = "0.1.0"
+description = "End-to-end E-commerce Lakehouse pipeline with AWS S3 (and local fallback), DuckDB, dbt, Airflow, Docker, and GitHub Actions CI"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "boto3>=1.35.0",
+    "dbt-duckdb>=1.9.0",
+    "duckdb>=1.1.0",
+    "pandas>=2.2.0",
+    "pyarrow>=18.0.0",
+    "python-dotenv>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "sqlfluff>=3.2.0",
+    "sqlfluff-templater-dbt>=3.2.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ecommerce_lakehouse"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
