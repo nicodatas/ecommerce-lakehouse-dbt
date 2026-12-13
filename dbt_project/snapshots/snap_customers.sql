@@ -4,8 +4,8 @@
     config(
         target_schema='snapshots',
         unique_key='customer_id',
-        strategy='timestamp',
-        updated_at='updated_at',
+        strategy='check',
+        check_cols=['email', 'country', 'city', 'loyalty_tier'],
     )
 }}
 

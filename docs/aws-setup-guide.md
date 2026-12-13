@@ -30,14 +30,38 @@ Nunca uses las claves de tu cuenta *root*. Creá un usuario IAM con permiso **so
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ListOnlyLakehousePrefixes",
       "Effect": "Allow",
       "Action": ["s3:ListBucket"],
-      "Resource": "arn:aws:s3:::TU-BUCKET-AQUI"
+      "Resource": "arn:aws:s3:::YOUR-BUCKET-NAME",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": ["raw/ecommerce/*", "_manifests/*"]
+        }
+      }
     },
     {
+      "Sid": "ReadWriteOnlyLakehousePrefixes",
       "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::TU-BUCKET-AQUI/*"
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": [
+        "arn:aws:s3:::YOUR-BUCKET-NAME/raw/ecommerce/*",
+        "arn:aws:s3:::YOUR-BUCKET-NAME/_manifests/*"
+      ]
+    },
+    {
+      "Sid": "EnforceTLSOnly",
+      "Effect": "Deny",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::YOUR-BUCKET-NAME",
+        "arn:aws:s3:::YOUR-BUCKET-NAME/*"
+      ],
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "false"
+        }
+      }
     }
   ]
 }

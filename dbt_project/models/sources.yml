@@ -4,7 +4,7 @@ sources:
   - name: raw_ecommerce
     description: "Partitioned raw Parquet files landed by Python ingestion (local disk or AWS S3)."
     meta:
-      external_location: "{{ env_var('DBT_RAW_PATH', 'data/raw/ecommerce') }}/{name}/ingest_date=*/part-000.parquet"
+      external_location: "{% if target.name == 's3' %}{{ env_var('DBT_RAW_PATH', '') if env_var('DBT_RAW_PATH', '').startswith('s3://') else 's3://' ~ env_var('S3_BUCKET', '') ~ '/' ~ env_var('S3_PREFIX', 'raw/ecommerce') }}{% else %}{{ env_var('DBT_RAW_PATH', '') if (env_var('DBT_RAW_PATH', '') and not env_var('DBT_RAW_PATH', '').startswith('s3://')) else 'data/raw/ecommerce' }}{% endif %}/{name}/ingest_date=*/part-000.parquet"
     tables:
       - name: customers
         description: "Raw customer records across daily ingestion partitions."

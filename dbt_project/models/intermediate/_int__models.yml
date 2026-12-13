@@ -2,13 +2,21 @@ version: 2
 
 models:
   - name: int_order_financials
-    description: "Order-level financial summary joining line items and payments with reconciliation status."
+    description: "Order-level financial summary reconciling item totals against captured, authorized, refunded, and voided payments."
     columns:
       - name: order_id
+        description: "Primary key uniquely identifying an order."
         tests: [unique, not_null]
+      - name: effective_ingest_date
+        description: "Latest ingestion partition date across the order header, its items, and its payments (drives incremental watermarks)."
+        tests: [not_null]
+      - name: net_collected_usd
+        description: "Net cash collected for the order (captured_amount_usd minus refunded_amount_usd)."
+        tests: [not_null]
       - name: reconciliation_status
+        description: "Payment reconciliation classification accounting for captures, refunds, cancellations, and pending balances."
         tests:
           - not_null
           - accepted_values:
               arguments:
-                values: ["reconciled", "partial_or_pending", "overpaid"]
+                values: ["reconciled", "partial_or_pending", "overpaid", "refunded", "cancelled_voided"]

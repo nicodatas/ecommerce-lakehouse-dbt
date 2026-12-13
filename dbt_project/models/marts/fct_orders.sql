@@ -20,17 +20,22 @@ with financials as (
         f.net_items_usd,
         f.shipping_usd,
         f.order_total_usd,
-        f.total_paid_usd,
+        f.payment_count,
+        f.captured_amount_usd,
+        f.authorized_amount_usd,
+        f.refunded_amount_usd,
+        f.net_collected_usd,
         f.payment_diff_usd,
         f.primary_payment_method,
         f.latest_payment_status,
         f.reconciliation_status,
         f.updated_at,
-        f.ingest_date
+        f.ingest_date,
+        f.effective_ingest_date
     from {{ ref('int_order_financials') }} as f
     {% if is_incremental() %}
-        where f.updated_at >= (
-            select coalesce(max(curr.updated_at), timestamp '1900-01-01')
+        where f.effective_ingest_date >= (
+            select coalesce(max(curr.effective_ingest_date), date '1900-01-01')
             from {{ this }} as curr
         )
     {% endif %}

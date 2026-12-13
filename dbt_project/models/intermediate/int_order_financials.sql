@@ -5,7 +5,8 @@ with item_totals as (
         sum(quantity) as total_units,
         round(sum(quantity * unit_price_usd), 2) as gross_items_usd,
         round(sum(discount_usd), 2) as total_discount_usd,
-        round(sum(net_item_amount_usd), 2) as net_items_usd
+        round(sum(net_item_amount_usd), 2) as net_items_usd,
+        max(ingest_date) as max_item_ingest_date
     from {{ ref('stg_order_items') }}
     group by order_id
 ),
@@ -14,9 +15,26 @@ payment_totals as (
     select
         order_id,
         count(*) as payment_count,
-        round(sum(amount_usd), 2) as total_paid_usd,
-        max(payment_method) as primary_payment_method,
-        max(payment_status) as latest_payment_status
+        round(
+            coalesce(sum(amount_usd) filter (where payment_status = 'captured'), 0.0),
+            2
+        ) as captured_amount_usd,
+        round(
+            coalesce(sum(amount_usd) filter (where payment_status = 'authorized'), 0.0),
+            2
+        ) as authorized_amount_usd,
+        round(
+            coalesce(sum(amount_usd) filter (where payment_status = 'refunded'), 0.0),
+            2
+        ) as refunded_amount_usd,
+        round(
+            coalesce(sum(amount_usd) filter (where payment_status = 'captured'), 0.0)
+            - coalesce(sum(amount_usd) filter (where payment_status = 'refunded'), 0.0),
+            2
+        ) as net_collected_usd,
+        arg_max(payment_method, paid_at) as primary_payment_method,
+        arg_max(payment_status, paid_at) as latest_payment_status,
+        max(ingest_date) as max_payment_ingest_date
     from {{ ref('stg_payments') }}
     group by order_id
 ),
@@ -30,6 +48,11 @@ joined as (
         o.shipping_usd,
         o.updated_at,
         o.ingest_date,
+        greatest(
+            o.ingest_date,
+            coalesce(i.max_item_ingest_date, o.ingest_date),
+            coalesce(p.max_payment_ingest_date, o.ingest_date)
+        ) as effective_ingest_date,
         coalesce(i.item_line_count, 0) as item_line_count,
         coalesce(i.total_units, 0) as total_units,
         coalesce(i.gross_items_usd, 0.0) as gross_items_usd,
@@ -37,11 +60,14 @@ joined as (
         coalesce(i.net_items_usd, 0.0) as net_items_usd,
         round(coalesce(i.net_items_usd, 0.0) + o.shipping_usd, 2) as order_total_usd,
         coalesce(p.payment_count, 0) as payment_count,
-        coalesce(p.total_paid_usd, 0.0) as total_paid_usd,
+        coalesce(p.captured_amount_usd, 0.0) as captured_amount_usd,
+        coalesce(p.authorized_amount_usd, 0.0) as authorized_amount_usd,
+        coalesce(p.refunded_amount_usd, 0.0) as refunded_amount_usd,
+        coalesce(p.net_collected_usd, 0.0) as net_collected_usd,
         p.primary_payment_method,
         p.latest_payment_status,
         round(
-            coalesce(p.total_paid_usd, 0.0)
+            coalesce(p.net_collected_usd, 0.0)
             - (coalesce(i.net_items_usd, 0.0) + o.shipping_usd),
             2
         ) as payment_diff_usd
@@ -55,6 +81,8 @@ joined as (
 select
     *,
     case
+        when order_status = 'cancelled' and abs(net_collected_usd) <= 0.01 then 'cancelled_voided'
+        when order_status = 'refunded' and abs(net_collected_usd) <= 0.01 then 'refunded'
         when abs(payment_diff_usd) <= 0.01 then 'reconciled'
         when payment_diff_usd < -0.01 then 'partial_or_pending'
         else 'overpaid'

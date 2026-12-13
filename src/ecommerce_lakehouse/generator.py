@@ -93,7 +93,7 @@ _PAYMENT_METHODS: Final[tuple[str, ...]] = (
 )
 
 
-def _build_baseline_entities(seed: int) -> tuple[list[dict], list[dict]]:
+def _build_baseline_entities(seed: int, batch_date: str) -> tuple[list[dict], list[dict]]:
     rng = random.Random(seed)
     start = date(2026, 5, 1)
 
@@ -109,8 +109,8 @@ def _build_baseline_entities(seed: int) -> tuple[list[dict], list[dict]]:
                 "city": rng.choice(cities),
                 "loyalty_tier": rng.choices(["bronze", "silver", "gold"], weights=[55, 30, 15])[0],
                 "signup_date": signup_dt.isoformat(),
-                "updated_at": f"{BASELINE_DATE}T00:00:00",
-                "ingest_date": BASELINE_DATE,
+                "updated_at": f"{batch_date}T00:00:00",
+                "ingest_date": batch_date,
             }
         )
 
@@ -127,8 +127,8 @@ def _build_baseline_entities(seed: int) -> tuple[list[dict], list[dict]]:
                 "category": category,
                 "unit_price_usd": price,
                 "unit_cost_usd": cost,
-                "updated_at": f"{BASELINE_DATE}T00:00:00",
-                "ingest_date": BASELINE_DATE,
+                "updated_at": f"{batch_date}T00:00:00",
+                "ingest_date": batch_date,
             }
         )
 
@@ -206,11 +206,23 @@ def _make_order_bundle(
             }
         )
     elif status == "refunded":
+        method = rng.choice(_PAYMENT_METHODS)
         payments.append(
             {
                 "payment_id": f"PAY-{order_num:06d}-1",
                 "order_id": order_id,
-                "payment_method": rng.choice(_PAYMENT_METHODS),
+                "payment_method": method,
+                "payment_status": "captured",
+                "amount_usd": order_total,
+                "paid_at": f"{order_dt.isoformat()}T14:30:00",
+                "ingest_date": ingest_date,
+            }
+        )
+        payments.append(
+            {
+                "payment_id": f"PAY-{order_num:06d}-2",
+                "order_id": order_id,
+                "payment_method": method,
                 "payment_status": "refunded",
                 "amount_usd": order_total,
                 "paid_at": f"{order_dt.isoformat()}T16:00:00",
@@ -233,40 +245,57 @@ def _make_order_bundle(
     return order_row, items, payments
 
 
+def _generate_baseline_orders(
+    seed: int,
+    batch_date: str,
+    customers_base: list[dict],
+    products_base: list[dict],
+) -> tuple[list[dict], list[dict], list[dict]]:
+    baseline = date.fromisoformat(BASELINE_DATE)
+    rng = random.Random(seed + 100)
+    orders: list[dict] = []
+    items: list[dict] = []
+    payments: list[dict] = []
+
+    for order_num in range(1, 451):
+        cust = rng.choice(customers_base)
+        signup_dt = date.fromisoformat(cust["signup_date"])
+        max_span = max((baseline - signup_dt).days, 1)
+        order_dt = signup_dt + timedelta(days=rng.randint(0, max_span))
+        status = rng.choices(
+            ["completed", "pending", "cancelled", "refunded"],
+            weights=[78, 9, 8, 5],
+        )[0]
+        order_row, order_items, order_payments = _make_order_bundle(
+            rng=rng,
+            order_num=order_num,
+            customer_id=cust["customer_id"],
+            order_dt=order_dt,
+            status=status,
+            products=products_base,
+            ingest_date=batch_date,
+            updated_at=f"{order_dt.isoformat()}T18:00:00",
+        )
+        orders.append(order_row)
+        items.extend(order_items)
+        payments.extend(order_payments)
+
+    return orders, items, payments
+
+
 def generate_batch(batch_date: str, seed: int = 42) -> dict[str, pd.DataFrame]:
     """Generate a deterministic 5-table e-commerce batch for a given YYYY-MM-DD date."""
     parsed_batch = date.fromisoformat(batch_date)
     baseline = date.fromisoformat(BASELINE_DATE)
-    customers_base, products_base = _build_baseline_entities(seed)
+    customers_base, products_base = _build_baseline_entities(seed, batch_date=batch_date)
 
     if parsed_batch <= baseline:
-        rng = random.Random(seed + 100)
-        orders: list[dict] = []
-        items: list[dict] = []
-        payments: list[dict] = []
-
-        for order_num in range(1, 451):
-            cust = rng.choice(customers_base)
-            signup_dt = date.fromisoformat(cust["signup_date"])
-            max_span = max((baseline - signup_dt).days, 1)
-            order_dt = signup_dt + timedelta(days=rng.randint(0, max_span))
-            status = rng.choices(
-                ["completed", "pending", "cancelled", "refunded"],
-                weights=[78, 9, 8, 5],
-            )[0]
-            order_row, order_items, order_payments = _make_order_bundle(
-                rng=rng,
-                order_num=order_num,
-                customer_id=cust["customer_id"],
-                order_dt=order_dt,
-                status=status,
-                products=products_base,
-                ingest_date=batch_date,
-                updated_at=f"{order_dt.isoformat()}T18:00:00",
-            )
-            orders.append(order_row)
-            items.extend(order_items)
-            payments.extend(order_payments)
+        orders, items, payments = _generate_baseline_orders(
+            seed=seed,
+            batch_date=batch_date,
+            customers_base=customers_base,
+            products_base=products_base,
+        )
 
         # Inject 3 controlled stale duplicates to test version-aware deduplication in staging
         for dup_idx in range(3):
@@ -287,21 +316,32 @@ def generate_batch(batch_date: str, seed: int = 42) -> dict[str, pd.DataFrame]:
     day_offset = (parsed_batch - baseline).days
     rng = random.Random(seed + 1000 + day_offset)
 
-    # 1) Customer updates (10 existing customers change loyalty_tier/city for SCD Type 2) + 8 new customers
+    # 1) Rotating 10-customer slice changes loyalty_tier per day for SCD Type 2
+    #    + 2 unchanged re-emitted customers with newer updated_at (verifies check-strategy SCD2)
+    #    + 8 brand-new customers
     tier_upgrade = {"bronze": "silver", "silver": "gold", "gold": "silver"}
     updated_customers: list[dict] = []
-    for cust in customers_base[:10]:
+    slice_start = ((day_offset - 1) * 10) % 100
+    for cust in customers_base[slice_start : slice_start + 10]:
         changed = dict(cust)
         changed["loyalty_tier"] = tier_upgrade[cust["loyalty_tier"]]
         changed["updated_at"] = f"{batch_date}T12:00:00"
         changed["ingest_date"] = batch_date
         updated_customers.append(changed)
 
+    # Unchanged re-emissions (newer updated_at, identical tracked attributes)
+    for cust in customers_base[150:152]:
+        unchanged = dict(cust)
+        unchanged["updated_at"] = f"{batch_date}T12:00:00"
+        unchanged["ingest_date"] = batch_date
+        updated_customers.append(unchanged)
+
     base_cust_id = 180 + (day_offset - 1) * 8
+    new_customers: list[dict] = []
     for idx in range(1, 9):
         cid = base_cust_id + idx
         country, cities = rng.choice(_LOCATIONS)
-        updated_customers.append(
+        new_customers.append(
             {
                 "customer_id": f"CUST-{cid:04d}",
                 "email": f"customer{cid:04d}@example.com",
@@ -313,10 +353,12 @@ def generate_batch(batch_date: str, seed: int = 42) -> dict[str, pd.DataFrame]:
                 "ingest_date": batch_date,
             }
         )
+    updated_customers.extend(new_customers)
 
     # 2) Product price adjustments (2 existing) + 2 new products
     updated_products: list[dict] = []
-    for prod in products_base[:2]:
+    prod_slice = ((day_offset - 1) * 2) % 20
+    for prod in products_base[prod_slice : prod_slice + 2]:
         changed_prod = dict(prod)
         changed_prod["unit_price_usd"] = round(prod["unit_price_usd"] * 1.05, 2)
         changed_prod["updated_at"] = f"{batch_date}T08:00:00"
@@ -324,11 +366,12 @@ def generate_batch(batch_date: str, seed: int = 42) -> dict[str, pd.DataFrame]:
         updated_products.append(changed_prod)
 
     base_prod_id = 30 + (day_offset - 1) * 2
+    new_products: list[dict] = []
     for idx in range(1, 3):
         pid = base_prod_id + idx
         category, (low, high) = _CATEGORIES[(pid - 1) % len(_CATEGORIES)]
         price = round(rng.uniform(low, high), 2)
-        updated_products.append(
+        new_products.append(
             {
                 "product_id": f"PROD-{pid:03d}",
                 "sku": f"SKU-{category[:3].upper()}-{pid:03d}",
@@ -340,15 +383,16 @@ def generate_batch(batch_date: str, seed: int = 42) -> dict[str, pd.DataFrame]:
                 "ingest_date": batch_date,
             }
         )
+    updated_products.extend(new_products)
 
-    all_customers_pool = customers_base + updated_customers[10:]
-    all_products_pool = products_base + updated_products[2:]
+    all_customers_pool = customers_base + new_customers
+    all_products_pool = products_base + new_products
 
     # 3) 35 new incremental orders
     orders_inc: list[dict] = []
     items_inc: list[dict] = []
     payments_inc: list[dict] = []
-    start_order_num = 450 + (day_offset - 1) * 35 + 1
+    start_order_num = 450 + (day_offset - 1) * 40 + 1
 
     for order_num in range(start_order_num, start_order_num + 35):
         cust = rng.choice(all_customers_pool)
@@ -369,6 +413,52 @@ def generate_batch(batch_date: str, seed: int = 42) -> dict[str, pd.DataFrame]:
         orders_inc.append(order_row)
         items_inc.extend(order_items)
         payments_inc.extend(order_payments)
+
+    # 4) On day 2 (day_offset == 1), inject controlled late-arriving scenarios:
+    #    (a) 1 late-arriving completed order with older order_date/updated_at (2026-10-25)
+    #    (b) 1 late payment settlement for the first baseline pending order (no order updated_at bump)
+    if day_offset == 1:
+        late_order_num = start_order_num + 35
+        late_dt = date(2026, 10, 25)
+        late_order, late_items, late_payments = _make_order_bundle(
+            rng=rng,
+            order_num=late_order_num,
+            customer_id=customers_base[0]["customer_id"],
+            order_dt=late_dt,
+            status="completed",
+            products=products_base,
+            ingest_date=batch_date,
+            updated_at=f"{late_dt.isoformat()}T18:00:00",
+        )
+        orders_inc.append(late_order)
+        items_inc.extend(late_items)
+        payments_inc.extend(late_payments)
+
+        base_customers, base_products = _build_baseline_entities(seed, batch_date=BASELINE_DATE)
+        base_orders, base_items, _ = _generate_baseline_orders(
+            seed=seed,
+            batch_date=BASELINE_DATE,
+            customers_base=base_customers,
+            products_base=base_products,
+        )
+        first_pending = next(o for o in base_orders if o["status"] == "pending")
+        pending_items = [it for it in base_items if it["order_id"] == first_pending["order_id"]]
+        pending_net = round(
+            sum((it["quantity"] * it["unit_price_usd"]) - it["discount_usd"] for it in pending_items),
+            2,
+        )
+        pending_total = round(pending_net + first_pending["shipping_usd"], 2)
+        payments_inc.append(
+            {
+                "payment_id": f"PAY-{first_pending['order_id'].split('-')[1]}-2",
+                "order_id": first_pending["order_id"],
+                "payment_method": "credit_card",
+                "payment_status": "captured",
+                "amount_usd": pending_total,
+                "paid_at": f"{batch_date}T15:00:00",
+                "ingest_date": batch_date,
+            }
+        )
 
     return {
         "customers": pd.DataFrame(updated_customers),

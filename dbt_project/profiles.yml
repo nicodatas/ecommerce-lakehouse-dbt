@@ -3,15 +3,16 @@ ecommerce_lakehouse:
   outputs:
     local:
       type: duckdb
-      path: "{{ env_var('DUCKDB_PATH', 'data/warehouse/ecommerce.duckdb') }}"
+      path: "{{ env_var('DUCKDB_PATH', '') if (env_var('DUCKDB_PATH', '') and not env_var('DUCKDB_PATH', '').endswith('_s3.duckdb')) else 'data/warehouse/ecommerce.duckdb' }}"
       threads: 4
     s3:
       type: duckdb
-      path: "{{ env_var('DUCKDB_PATH', 'data/warehouse/ecommerce_s3.duckdb') }}"
+      path: "{{ env_var('DUCKDB_PATH', '') or 'data/warehouse/ecommerce_s3.duckdb' }}"
       threads: 4
       extensions:
         - httpfs
-      settings:
-        s3_region: "{{ env_var('AWS_REGION', 'us-east-1') }}"
-        s3_access_key_id: "{{ env_var('AWS_ACCESS_KEY_ID', '') }}"
-        s3_secret_access_key: "{{ env_var('AWS_SECRET_ACCESS_KEY', '') }}"
+        - aws
+      secrets:
+        - type: s3
+          provider: credential_chain
+          region: "{{ env_var('AWS_REGION', 'us-east-2') }}"

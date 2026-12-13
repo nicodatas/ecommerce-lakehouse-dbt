@@ -13,6 +13,10 @@ def test_airflow_dag_file_has_valid_syntax_and_expected_tasks() -> None:
     assert "ecommerce_lakehouse_daily" in source
     assert "@daily" in source
     assert "catchup=False" in source
+    assert "max_active_runs=1" in source
+    assert "execution_timeout" in source
+    assert "on_failure_callback" in source
+    assert "--select intermediate marts" in source
     for task_id in (
         "ingest_raw_batch",
         "dbt_run_staging",
