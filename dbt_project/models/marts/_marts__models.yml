@@ -1,0 +1,47 @@
+version: 2
+
+models:
+  - name: fct_orders
+    description: "Incremental order-level fact table with item totals, payments, and reconciliation status."
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+      - name: customer_id
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customers')
+                field: customer_id
+      - name: order_total_usd
+        tests: [not_null]
+
+  - name: dim_customers
+    description: "Customer dimension enriched with lifetime revenue, order frequency, and average order value."
+    columns:
+      - name: customer_id
+        tests: [unique, not_null]
+      - name: loyalty_tier
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["bronze", "silver", "gold"]
+
+  - name: dim_products
+    description: "Product dimension with unit margins and completed-order sales metrics."
+    columns:
+      - name: product_id
+        tests: [unique, not_null]
+      - name: category
+        tests: [not_null]
+
+  - name: mart_monthly_cohorts
+    description: "Monthly customer acquisition cohort retention and revenue mart (completed orders)."
+    columns:
+      - name: cohort_month
+        tests: [not_null]
+      - name: cohort_index
+        tests: [not_null]
+      - name: retention_rate_pct
+        tests: [not_null]

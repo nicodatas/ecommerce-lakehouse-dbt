@@ -1,0 +1,62 @@
+version: 2
+
+models:
+  - name: stg_customers
+    description: "Cleaned and version-deduplicated current customer state."
+    columns:
+      - name: customer_id
+        tests: [unique, not_null]
+      - name: email
+        tests: [not_null]
+      - name: loyalty_tier
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["bronze", "silver", "gold"]
+
+  - name: stg_products
+    description: "Cleaned and version-deduplicated product catalog."
+    columns:
+      - name: product_id
+        tests: [unique, not_null]
+      - name: unit_price_usd
+        tests: [not_null]
+
+  - name: stg_orders
+    description: "Version-deduplicated order headers resolved by latest updated_at."
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+      - name: customer_id
+        tests: [not_null]
+      - name: order_status
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["completed", "pending", "cancelled", "refunded"]
+
+  - name: stg_order_items
+    description: "Deduplicated line items with calculated net item revenue."
+    columns:
+      - name: order_item_id
+        tests: [unique, not_null]
+      - name: order_id
+        tests: [not_null]
+      - name: product_id
+        tests: [not_null]
+
+  - name: stg_payments
+    description: "Deduplicated payment transactions."
+    columns:
+      - name: payment_id
+        tests: [unique, not_null]
+      - name: order_id
+        tests: [not_null]
+      - name: payment_status
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["captured", "authorized", "refunded", "voided"]

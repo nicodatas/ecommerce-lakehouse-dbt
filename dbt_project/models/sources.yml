@@ -1,0 +1,18 @@
+version: 2
+
+sources:
+  - name: raw_ecommerce
+    description: "Partitioned raw Parquet files landed by Python ingestion (local disk or AWS S3)."
+    meta:
+      external_location: "{{ env_var('DBT_RAW_PATH', 'data/raw/ecommerce') }}/{name}/ingest_date=*/part-000.parquet"
+    tables:
+      - name: customers
+        description: "Raw customer records across daily ingestion partitions."
+      - name: products
+        description: "Raw product catalog records with price and unit cost."
+      - name: orders
+        description: "Raw order headers (may include duplicate or late-arriving status updates)."
+      - name: order_items
+        description: "Raw line-item details per order."
+      - name: payments
+        description: "Raw payment transactions linked to orders."
