@@ -1,0 +1,39 @@
+services:
+  lakehouse-pipeline:
+    build: .
+    container_name: ecommerce-lakehouse-pipeline
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PIPELINE_MODE: "${PIPELINE_MODE:-local}"
+      DBT_TARGET: "${DBT_TARGET:-local}"
+      DBT_RAW_PATH: "${DBT_RAW_PATH:-data/raw/ecommerce}"
+      DUCKDB_PATH: "${DUCKDB_PATH:-data/warehouse/ecommerce.duckdb}"
+    volumes:
+      - ./data:/app/data
+
+  airflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    container_name: ecommerce-lakehouse-airflow
+    profiles: ["orchestration"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      LAKEHOUSE_PROJECT_ROOT: /opt/airflow/project
+      PIPELINE_MODE: "${PIPELINE_MODE:-local}"
+      DBT_TARGET: "${DBT_TARGET:-local}"
+      DBT_RAW_PATH: "${DBT_RAW_PATH:-data/raw/ecommerce}"
+      DUCKDB_PATH: "${DUCKDB_PATH:-data/warehouse/ecommerce.duckdb}"
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./dbt_project:/opt/airflow/project/dbt_project
+      - ./data:/opt/airflow/project/data
+    command: standalone
