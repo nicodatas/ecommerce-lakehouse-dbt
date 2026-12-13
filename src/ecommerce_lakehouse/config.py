@@ -17,14 +17,32 @@ class PipelineConfig:
     db_path: Path
     s3_bucket: str | None
     s3_prefix: str
+    s3_manifest_prefix: str
     aws_region: str
     dbt_raw_path: str
+
+
+def _derive_manifest_prefix(s3_prefix: str, explicit_manifest_prefix: str | None = None) -> str:
+    candidate = (
+        explicit_manifest_prefix
+        if explicit_manifest_prefix is not None
+        else os.getenv("S3_MANIFEST_PREFIX", "")
+    ).strip().strip("/")
+    if candidate:
+        return candidate
+    if s3_prefix == "raw/ecommerce":
+        return "_manifests"
+    if s3_prefix.endswith("/raw/ecommerce"):
+        return f"{s3_prefix[:-len('/raw/ecommerce')]}/_manifests"
+    return f"{s3_prefix}/_manifests"
 
 
 def load_config(
     mode: str | None = None,
     data_dir: str | Path | None = None,
     s3_bucket: str | None = None,
+    s3_prefix: str | None = None,
+    s3_manifest_prefix: str | None = None,
     dbt_raw_path: str | None = None,
 ) -> PipelineConfig:
     """Load and validate pipeline configuration from explicit arguments or environment variables."""
@@ -42,7 +60,12 @@ def load_config(
         env_db_path = ""
     resolved_db_path = Path(env_db_path or str(resolved_data_dir / "warehouse" / default_db_name))
     resolved_bucket = (s3_bucket or os.getenv("S3_BUCKET", "")).strip() or None
-    resolved_prefix = os.getenv("S3_PREFIX", "raw/ecommerce").strip().strip("/")
+    resolved_prefix = (
+        s3_prefix if s3_prefix is not None else os.getenv("S3_PREFIX", "raw/ecommerce")
+    ).strip().strip("/")
+    resolved_manifest_prefix = _derive_manifest_prefix(
+        resolved_prefix, explicit_manifest_prefix=s3_manifest_prefix
+    )
     resolved_region = os.getenv("AWS_REGION", "us-east-2").strip()
 
     if resolved_mode == "s3" and not resolved_bucket:
@@ -81,6 +104,7 @@ def load_config(
         db_path=resolved_db_path,
         s3_bucket=resolved_bucket,
         s3_prefix=resolved_prefix,
+        s3_manifest_prefix=resolved_manifest_prefix,
         aws_region=resolved_region,
         dbt_raw_path=resolved_raw_path,
     )

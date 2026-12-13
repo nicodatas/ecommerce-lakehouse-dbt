@@ -27,6 +27,7 @@ def _build_storage(config: PipelineConfig) -> ParquetStorage:
             bucket=config.s3_bucket,
             prefix=config.s3_prefix,
             region=config.aws_region,
+            manifest_prefix=config.s3_manifest_prefix,
         )
     return LocalStorage(base_dir=config.data_dir, prefix=config.s3_prefix)
 
@@ -168,13 +169,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-dir", default=None, help="Local data root directory.")
     parser.add_argument("--s3-bucket", default=None, help="Target AWS S3 bucket name.")
     parser.add_argument(
+        "--s3-prefix",
+        default=None,
+        help="Target S3 key prefix (defaults to S3_PREFIX env var or 'raw/ecommerce').",
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help="Overwrite target partitions even if the Parquet SHA-256 checksum is unchanged.",
     )
 
     args = parser.parse_args(argv)
-    config = load_config(mode=args.mode, data_dir=args.data_dir, s3_bucket=args.s3_bucket)
+    config = load_config(
+        mode=args.mode,
+        data_dir=args.data_dir,
+        s3_bucket=args.s3_bucket,
+        s3_prefix=args.s3_prefix,
+    )
     manifest = run_ingest(
         config=config,
         batch_date=args.batch_date,

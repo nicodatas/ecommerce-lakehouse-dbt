@@ -51,7 +51,13 @@ To rebuild incremental models (`fct_orders`) from all existing raw partitions wi
 uv run dbt build --project-dir dbt_project --profiles-dir dbt_project --target local --full-refresh
 ```
 
-## 6. SQLFluff Linting Failures
+## 6. Resetting Isolated S3 Test Runs Without Touching Dev Data
+
+- **Never run clean SCD Type 2 validation against `raw/ecommerce/`** if that prefix already contains multiple historical dates, because DuckDB's `ingest_date=*` glob will read future partitions during batch 1.
+- Use the opt-in isolated S3 test (`RUN_S3_INTEGRATION_TESTS=1 uv run pytest -v -m s3_integration`) or pass `--s3-prefix test/runs/<run_id>/raw/ecommerce` to `ingest.py`. Manifests automatically isolate to `test/runs/<run_id>/_manifests/`.
+- To clean up old test prefixes safely, configure an S3 Lifecycle expiration rule scoped strictly to `test/runs/` (e.g., expire after 1 day) or delete only `test/runs/` manually in the AWS Console.
+
+## 7. SQLFluff Linting Failures
 
 Run SQLFluff from the repository root (where `.sqlfluff` lives):
 

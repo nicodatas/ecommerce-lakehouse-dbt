@@ -75,3 +75,14 @@ def test_s3_storage_uploads_parquet_skips_unchanged_and_writes_manifest() -> Non
     manifest_uri = storage.write_manifest("2026-11-01", {"batch_date": "2026-11-01"})
     assert manifest_uri == "s3://nicolas-lakehouse-bucket/_manifests/manifest_2026-11-01.json"
     assert "_manifests/manifest_2026-11-01.json" in fake_client.objects
+
+    isolated = S3Storage(
+        bucket="nicolas-lakehouse-bucket",
+        prefix="test/runs/run-1/raw/ecommerce",
+        manifest_prefix="test/runs/run-1/_manifests",
+        region="us-east-2",
+        client=fake_client,
+    )
+    iso_manifest = isolated.write_manifest("2026-11-01", {"batch_date": "2026-11-01"})
+    assert iso_manifest == "s3://nicolas-lakehouse-bucket/test/runs/run-1/_manifests/manifest_2026-11-01.json"
+    assert "test/runs/run-1/_manifests/manifest_2026-11-01.json" in fake_client.objects

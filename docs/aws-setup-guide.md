@@ -32,7 +32,7 @@ Never use AWS root account credentials. Create a dedicated programmatic IAM user
       "Resource": "arn:aws:s3:::YOUR-BUCKET-NAME",
       "Condition": {
         "StringLike": {
-          "s3:prefix": ["raw/ecommerce/*", "_manifests/*"]
+          "s3:prefix": ["raw/ecommerce/*", "_manifests/*", "test/runs/*"]
         }
       }
     },
@@ -42,7 +42,8 @@ Never use AWS root account credentials. Create a dedicated programmatic IAM user
       "Action": ["s3:GetObject", "s3:PutObject"],
       "Resource": [
         "arn:aws:s3:::YOUR-BUCKET-NAME/raw/ecommerce/*",
-        "arn:aws:s3:::YOUR-BUCKET-NAME/_manifests/*"
+        "arn:aws:s3:::YOUR-BUCKET-NAME/_manifests/*",
+        "arn:aws:s3:::YOUR-BUCKET-NAME/test/runs/*"
       ]
     },
     {
@@ -128,7 +129,25 @@ uv run python -m ecommerce_lakehouse.audit --db-path data/warehouse/ecommerce_s3
 
 ---
 
-## Step 5: Cleanup After Testing (Zero Ongoing Cost)
+## Step 5: Isolated S3 Integration Tests & Safe Reset
+
+To validate clean 3-batch runs, idempotency, late-arriving data, and SCD Type 2 history (`20` closed historical rows) against live S3 **without touching `raw/ecommerce/` or `_manifests/`**, run the opt-in S3 integration test:
+
+```powershell
+# PowerShell (loads .env automatically inside the test)
+$env:RUN_S3_INTEGRATION_TESTS = "1"
+uv run pytest -v -m s3_integration
+```
+
+Each run writes to a unique prefix (`test/runs/<YYYYMMDDTHHMMSSZ>_<id>/raw/ecommerce` and `test/runs/<.../_manifests>`) and **never deletes existing S3 objects**.
+
+**Safe reset of `test/runs/`:**
+- **Recommended (automatic, `$0`):** In AWS S3 Console -> your bucket -> **Management** -> **Create lifecycle rule** -> prefix `test/runs/` -> **Expire current versions of objects** after `1` day.
+- **Manual:** In S3 Console, select only the `test/runs/` folder and delete it. Development partitions under `raw/ecommerce/` and `_manifests/` remain completely untouched.
+
+---
+
+## Step 6: Cleanup After Testing (Zero Ongoing Cost)
 
 Before your AWS Free Tier ends:
 1. In **S3**: select your bucket -> **Empty** -> **Delete**.

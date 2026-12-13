@@ -32,4 +32,5 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 markers = [
     "integration: end-to-end multi-batch DuckDB + dbt integration tests",
+    "s3_integration: opt-in live AWS S3 isolated-prefix integration tests (requires RUN_S3_INTEGRATION_TESTS=1)",
 ]

@@ -122,10 +122,12 @@ class S3Storage:
         bucket: str,
         prefix: str = "raw/ecommerce",
         region: str = "us-east-2",
+        manifest_prefix: str = "_manifests",
         client: Any | None = None,
     ) -> None:
         self.bucket = bucket
         self.prefix = prefix.strip("/")
+        self.manifest_prefix = manifest_prefix.strip("/")
         self.region = region
         if client is not None:
             self._client = client
@@ -202,7 +204,7 @@ class S3Storage:
         )
 
     def write_manifest(self, batch_date: str, manifest: dict[str, Any]) -> str:
-        key = f"_manifests/manifest_{batch_date}.json"
+        key = f"{self.manifest_prefix}/manifest_{batch_date}.json"
         body = json.dumps(manifest, indent=2).encode("utf-8")
         self._client.put_object(
             Bucket=self.bucket,

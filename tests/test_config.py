@@ -51,6 +51,21 @@ def test_load_config_rejects_mismatched_dbt_raw_path(monkeypatch: pytest.MonkeyP
     assert cfg.dbt_raw_path == "data/raw/ecommerce"
 
 
+def test_load_config_derives_isolated_manifest_prefix_for_test_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("S3_BUCKET", "nicolas-lakehouse-demo")
+    monkeypatch.delenv("DBT_RAW_PATH", raising=False)
+    monkeypatch.delenv("S3_MANIFEST_PREFIX", raising=False)
+
+    dev_cfg = load_config(mode="s3")
+    assert dev_cfg.s3_manifest_prefix == "_manifests"
+
+    test_cfg = load_config(mode="s3", s3_prefix="test/runs/20261213_abc/raw/ecommerce")
+    assert test_cfg.s3_manifest_prefix == "test/runs/20261213_abc/_manifests"
+    assert test_cfg.dbt_raw_path == "s3://nicolas-lakehouse-demo/test/runs/20261213_abc/raw/ecommerce"
+
+
 def test_load_config_rejects_invalid_mode() -> None:
     with pytest.raises(ValueError, match="Unsupported pipeline mode"):
         load_config(mode="gcs")
