@@ -80,8 +80,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate lakehouse pipeline Docker image
-        run: docker build -t ecommerce-lakehouse-dbt:ci .
+      - name: Validate and run lakehouse pipeline Docker image (3-batch end-to-end)
+        run: |
+          docker build -t ecommerce-lakehouse-dbt:ci .
+          docker run --rm ecommerce-lakehouse-dbt:ci
 
       - name: Validate Airflow Docker image & DAG import
         run: |
