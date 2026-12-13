@@ -136,6 +136,24 @@ def test_three_consecutive_batches_idempotency_late_data_and_scd2(
         ).fetchone()
         assert dim_cnt == dim_sk_cnt == active_cnt
 
+        # Verify DECIMAL(12,2) monetary types & fct_order_items line-item fact table
+        col_types = dict(
+            con.execute(
+                """
+                select column_name, data_type
+                from information_schema.columns
+                where table_schema = 'main_marts' and table_name = 'fct_orders'
+                  and column_name in ('order_total_usd', 'net_collected_usd')
+                """
+            ).fetchall()
+        )
+        assert col_types == {
+            "order_total_usd": "DECIMAL(12,2)",
+            "net_collected_usd": "DECIMAL(12,2)",
+        }
+        item_fact_count = con.execute("select count(*) from main_marts.fct_order_items").fetchone()[0]
+        assert item_fact_count > 900
+
         # Snapshot current fct_orders rows for incremental vs. full-refresh parity comparison
         incremental_rows = con.execute(
             """
@@ -166,4 +184,38 @@ def test_three_consecutive_batches_idempotency_late_data_and_scd2(
     summary = fetch_audit_summary(cfg.db_path)
     assert len(summary["recent_runs"]) == 4
     assert summary["warehouse_metrics"]["fct_orders"]["rows"] == 521
+    assert summary["warehouse_metrics"]["fct_order_items"]["rows"] > 900
     assert summary["warehouse_metrics"]["snap_customers"] == {"active": 196, "closed_history": 20}
+
+
+@pytest.mark.integration
+def test_additive_schema_evolution_across_parquet_partitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adding a new nullable column to a newer Parquet partition must not break DuckDB or dbt."""
+    import pandas as pd
+
+    monkeypatch.delenv("DBT_RAW_PATH", raising=False)
+    monkeypatch.setenv("DUCKDB_PATH", str(tmp_path / "warehouse" / "schema_evo.duckdb"))
+    cfg = load_config(mode="local", data_dir=tmp_path)
+
+    run_ingest(cfg, batch_date="2026-11-01", seed=42)
+    run_ingest(cfg, batch_date="2026-11-02", seed=42)
+
+    # Evolve day-2 orders Parquet file with a brand-new optional column (promo_code)
+    day2_orders_path = (
+        tmp_path / "raw" / "ecommerce" / "orders" / "ingest_date=2026-11-02" / "part-000.parquet"
+    )
+    df = pd.read_parquet(day2_orders_path)
+    df["promo_code"] = "SPRING10"
+    df.to_parquet(day2_orders_path, index=False, engine="pyarrow")
+
+    # union_by_name=true in sources.yml must read both day 1 (without promo_code) and day 2 cleanly
+    _run_dbt_build(tmp_path, cfg.db_path)
+
+    con = duckdb.connect(str(cfg.db_path), read_only=True)
+    try:
+        cnt = con.execute("select count(*) from main_marts.fct_orders").fetchone()[0]
+        assert cnt == 486
+    finally:
+        con.close()

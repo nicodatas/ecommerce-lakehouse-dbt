@@ -1,4 +1,4 @@
-"""Apache Airflow DAG orchestrating daily e-commerce lakehouse ingestion and dbt builds."""
+"""Apache Airflow DAG orchestrating daily e-commerce lakehouse ingestion, dbt builds, and audit logging."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import logging
 import os
 from typing import Any
 
-from airflow import DAG
+from airflow.decorators import dag, task
 from airflow.operators.bash import BashOperator
 
 logger = logging.getLogger(__name__)
@@ -44,11 +44,12 @@ default_args = {
     "on_failure_callback": notify_task_failure,
 }
 
-with DAG(
+
+@dag(
     dag_id="ecommerce_lakehouse_daily",
     description=(
-        "Daily batch ingestion to AWS S3 / local Parquet + dbt staging, "
-        "SCD2 snapshot, Star Schema marts, and quality tests."
+        "Daily batch ingestion (TaskFlow Python) to AWS S3 / local Parquet + "
+        "dbt staging, SCD2 snapshot, Star Schema marts, quality tests, and DuckDB audit summary."
     ),
     default_args=default_args,
     start_date=datetime(2026, 11, 1),
@@ -56,20 +57,39 @@ with DAG(
     catchup=False,
     max_active_runs=1,  # Prevent DuckDB single-writer file lock contention during backfills
     tags=["ecommerce", "lakehouse", "aws-s3", "dbt", "duckdb"],
-) as dag:
-    ingest_raw_batch = BashOperator(
-        task_id="ingest_raw_batch",
-        bash_command=(
-            f"cd {PROJECT_ROOT} && "
-            f"python -m ecommerce_lakehouse.ingest --mode {PIPELINE_MODE} --batch-date {{{{ ds }}}}"
-        ),
-    )
+)
+def ecommerce_lakehouse_daily() -> None:
+    @task(task_id="ingest_raw_batch")
+    def ingest_raw_batch(ds: str | None = None) -> dict[str, Any]:
+        """Run Python batch ingestion natively and push manifest metrics to XCom."""
+        from ecommerce_lakehouse.config import load_config
+        from ecommerce_lakehouse.ingest import run_ingest
+
+        assert ds is not None, "Airflow execution date (ds) is required"
+        cfg = load_config(mode=PIPELINE_MODE)
+        manifest = run_ingest(config=cfg, batch_date=ds)
+        logger.info(
+            "Airflow ingest finished | batch_date=%s written=%d skipped=%d rows=%s",
+            ds,
+            manifest["files_written"],
+            manifest["files_skipped"],
+            manifest["row_counts"],
+        )
+        return {
+            "batch_date": ds,
+            "mode": manifest["mode"],
+            "files_written": manifest["files_written"],
+            "files_skipped": manifest["files_skipped"],
+            "row_counts": manifest["row_counts"],
+            "duplicate_counts": manifest["duplicate_counts"],
+        }
 
     dbt_run_staging = BashOperator(
         task_id="dbt_run_staging",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"dbt run --project-dir dbt_project --profiles-dir dbt_project --target {DBT_TARGET} --select staging"
+            f"dbt run --project-dir dbt_project --profiles-dir dbt_project "
+            f"--target {DBT_TARGET} --select staging --vars '{{\"batch_date\": \"{{{{ ds }}}}\"}}'"
         ),
     )
 
@@ -77,7 +97,8 @@ with DAG(
         task_id="dbt_snapshot",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"dbt snapshot --project-dir dbt_project --profiles-dir dbt_project --target {DBT_TARGET}"
+            f"dbt snapshot --project-dir dbt_project --profiles-dir dbt_project "
+            f"--target {DBT_TARGET} --vars '{{\"batch_date\": \"{{{{ ds }}}}\"}}'"
         ),
     )
 
@@ -85,7 +106,8 @@ with DAG(
         task_id="dbt_run_marts",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"dbt run --project-dir dbt_project --profiles-dir dbt_project --target {DBT_TARGET} --select intermediate marts"
+            f"dbt run --project-dir dbt_project --profiles-dir dbt_project "
+            f"--target {DBT_TARGET} --select intermediate marts --vars '{{\"batch_date\": \"{{{{ ds }}}}\"}}'"
         ),
     )
 
@@ -93,8 +115,30 @@ with DAG(
         task_id="dbt_test",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"dbt test --project-dir dbt_project --profiles-dir dbt_project --target {DBT_TARGET}"
+            f"dbt test --project-dir dbt_project --profiles-dir dbt_project "
+            f"--target {DBT_TARGET}"
         ),
     )
 
-    ingest_raw_batch >> dbt_run_staging >> dbt_snapshot >> dbt_run_marts >> dbt_test
+    @task(task_id="log_audit_summary")
+    def log_audit_summary(ingest_metrics: dict[str, Any]) -> dict[str, Any]:
+        """Log post-dbt warehouse metrics alongside ingestion XCom metrics."""
+        from ecommerce_lakehouse.audit import fetch_audit_summary
+        from ecommerce_lakehouse.config import load_config
+
+        cfg = load_config(mode=PIPELINE_MODE)
+        summary = fetch_audit_summary(cfg.db_path, limit=5)
+        logger.info(
+            "Pipeline run verified | batch_date=%s warehouse_metrics=%s",
+            ingest_metrics.get("batch_date"),
+            summary["warehouse_metrics"],
+        )
+        return summary["warehouse_metrics"]
+
+    ingest_metrics = ingest_raw_batch()
+    audit_task = log_audit_summary(ingest_metrics)
+
+    ingest_metrics >> dbt_run_staging >> dbt_snapshot >> dbt_run_marts >> dbt_test >> audit_task
+
+
+ecommerce_lakehouse_daily()

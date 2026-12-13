@@ -2,17 +2,60 @@ version: 2
 
 sources:
   - name: raw_ecommerce
-    description: "Partitioned raw Parquet files landed by Python ingestion (local disk or AWS S3)."
+    description: "Hive-partitioned raw Parquet files landed by Python ingestion (local disk or AWS S3). Uses DuckDB read_parquet with hive_partitioning=true for partition pruning and union_by_name=true for additive schema evolution."
     meta:
-      external_location: "{% if target.name == 's3' %}{{ env_var('DBT_RAW_PATH', '') if env_var('DBT_RAW_PATH', '').startswith('s3://') else 's3://' ~ env_var('S3_BUCKET', '') ~ '/' ~ env_var('S3_PREFIX', 'raw/ecommerce') }}{% else %}{{ env_var('DBT_RAW_PATH', '') if (env_var('DBT_RAW_PATH', '') and not env_var('DBT_RAW_PATH', '').startswith('s3://')) else 'data/raw/ecommerce' }}{% endif %}/{name}/ingest_date=*/part-000.parquet"
+      external_location: "read_parquet('{% if target.name == \"s3\" %}{{ env_var(\"DBT_RAW_PATH\", \"\") if env_var(\"DBT_RAW_PATH\", \"\").startswith(\"s3://\") else \"s3://\" ~ env_var(\"S3_BUCKET\", \"\") ~ \"/\" ~ env_var(\"S3_PREFIX\", \"raw/ecommerce\") }}{% else %}{{ env_var(\"DBT_RAW_PATH\", \"\") if (env_var(\"DBT_RAW_PATH\", \"\") and not env_var(\"DBT_RAW_PATH\", \"\").startswith(\"s3://\")) else \"data/raw/ecommerce\" }}{% endif %}/{name}/ingest_date=*/*.parquet', hive_partitioning=true, union_by_name=true)"
     tables:
       - name: customers
-        description: "Raw customer records across daily ingestion partitions."
+        description: "Raw customer records partitioned by ingest_date."
+        columns:
+          - name: customer_id
+            description: "Natural customer identifier."
+          - name: email
+            description: "Customer email address."
+          - name: loyalty_tier
+            description: "Customer loyalty tier (bronze, silver, gold)."
+          - name: ingest_date
+            description: "Hive partition column (YYYY-MM-DD)."
       - name: products
-        description: "Raw product catalog records with price and unit cost."
+        description: "Raw product catalog records with unit price and cost."
+        columns:
+          - name: product_id
+            description: "Natural product identifier."
+          - name: sku
+            description: "Product SKU."
+          - name: unit_price_usd
+            description: "Catalog unit selling price."
+          - name: unit_cost_usd
+            description: "Catalog unit cost."
       - name: orders
-        description: "Raw order headers (may include duplicate or late-arriving status updates)."
+        description: "Raw order headers (may include stale duplicates or late-arriving orders)."
+        columns:
+          - name: order_id
+            description: "Natural order identifier."
+          - name: customer_id
+            description: "Foreign key to customers."
+          - name: status
+            description: "Order lifecycle status."
+          - name: updated_at
+            description: "Source-system update timestamp."
       - name: order_items
         description: "Raw line-item details per order."
+        columns:
+          - name: order_item_id
+            description: "Line-item primary key."
+          - name: order_id
+            description: "Parent order identifier."
+          - name: product_id
+            description: "Purchased product identifier."
       - name: payments
-        description: "Raw payment transactions linked to orders."
+        description: "Raw payment ledger events (captured, authorized, refunded, voided)."
+        columns:
+          - name: payment_id
+            description: "Payment event primary key."
+          - name: order_id
+            description: "Associated order identifier."
+          - name: payment_status
+            description: "Ledger transaction status."
+          - name: amount_usd
+            description: "Non-negative payment event amount in USD."

@@ -11,6 +11,8 @@ def test_airflow_dag_file_has_valid_syntax_and_expected_tasks() -> None:
     assert tree is not None
 
     assert "ecommerce_lakehouse_daily" in source
+    assert "@dag(" in source
+    assert "@task(" in source
     assert "@daily" in source
     assert "catchup=False" in source
     assert "max_active_runs=1" in source
@@ -23,9 +25,10 @@ def test_airflow_dag_file_has_valid_syntax_and_expected_tasks() -> None:
         "dbt_snapshot",
         "dbt_run_marts",
         "dbt_test",
+        "log_audit_summary",
     ):
         assert task_id in source, f"Missing expected Airflow task_id: {task_id}"
     assert (
-        "ingest_raw_batch >> dbt_run_staging >> dbt_snapshot >> dbt_run_marts >> dbt_test"
+        "ingest_metrics >> dbt_run_staging >> dbt_snapshot >> dbt_run_marts >> dbt_test >> audit_task"
         in source
     )

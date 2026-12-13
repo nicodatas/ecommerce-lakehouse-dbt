@@ -4,7 +4,7 @@ with raw_orders as (
         cast(customer_id as varchar) as customer_id,
         cast(order_date as date) as order_date,
         lower(trim(cast(status as varchar))) as order_status,
-        cast(shipping_usd as double) as shipping_usd,
+        cast(shipping_usd as decimal(12, 2)) as shipping_usd,
         cast(updated_at as timestamp) as updated_at,
         cast(ingest_date as date) as ingest_date
     from {{ source('raw_ecommerce', 'orders') }}
