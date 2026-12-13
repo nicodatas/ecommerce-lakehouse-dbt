@@ -5,58 +5,137 @@ models:
     description: "Cleaned and version-deduplicated current customer state."
     columns:
       - name: customer_id
+        description: "Natural primary key uniquely identifying a customer."
         tests: [unique, not_null]
       - name: email
+        description: "Normalized lowercase customer email address."
+        tests: [not_null]
+      - name: country
+        description: "Customer country."
+        tests: [not_null]
+      - name: city
+        description: "Customer city."
         tests: [not_null]
       - name: loyalty_tier
+        description: "Current loyalty program tier tracked by SCD Type 2 snapshot."
         tests:
           - not_null
           - accepted_values:
               arguments:
                 values: ["bronze", "silver", "gold"]
+      - name: signup_date
+        description: "Date the customer account was created."
+        tests: [not_null]
+      - name: updated_at
+        description: "Source-system timestamp of the latest customer record update."
+        tests: [not_null]
+      - name: ingest_date
+        description: "Lakehouse ingestion partition date (YYYY-MM-DD)."
+        tests: [not_null]
 
   - name: stg_products
     description: "Cleaned and version-deduplicated product catalog."
     columns:
       - name: product_id
+        description: "Natural primary key uniquely identifying a product."
         tests: [unique, not_null]
+      - name: sku
+        description: "Stock-keeping unit code."
+        tests: [not_null]
+      - name: category
+        description: "Product merchandising category."
+        tests: [not_null]
       - name: unit_price_usd
+        description: "Current catalog unit selling price in USD."
+        tests: [not_null]
+      - name: unit_cost_usd
+        description: "Current catalog unit cost in USD."
         tests: [not_null]
 
   - name: stg_orders
-    description: "Version-deduplicated order headers resolved by latest updated_at."
+    description: "Version-deduplicated order headers resolved by latest updated_at and ingest_date."
     columns:
       - name: order_id
+        description: "Primary key uniquely identifying an order."
         tests: [unique, not_null]
       - name: customer_id
+        description: "Foreign key referencing stg_customers.customer_id."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
+      - name: order_date
+        description: "Calendar date when the order was placed."
         tests: [not_null]
       - name: order_status
+        description: "Lifecycle status of the order."
         tests:
           - not_null
           - accepted_values:
               arguments:
                 values: ["completed", "pending", "cancelled", "refunded"]
+      - name: shipping_usd
+        description: "Shipping charge billed on the order in USD."
+        tests: [not_null]
 
   - name: stg_order_items
     description: "Deduplicated line items with calculated net item revenue."
     columns:
       - name: order_item_id
+        description: "Primary key uniquely identifying an order line item."
         tests: [unique, not_null]
       - name: order_id
-        tests: [not_null]
+        description: "Foreign key referencing stg_orders.order_id."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_orders')
+                field: order_id
       - name: product_id
+        description: "Foreign key referencing stg_products.product_id."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_products')
+                field: product_id
+      - name: quantity
+        description: "Number of units ordered for this line item."
+        tests: [not_null]
+      - name: net_item_amount_usd
+        description: "Line-item net amount after discount ((quantity * unit_price_usd) - discount_usd)."
         tests: [not_null]
 
   - name: stg_payments
-    description: "Deduplicated payment transactions."
+    description: "Deduplicated payment ledger transactions linked to orders."
     columns:
       - name: payment_id
+        description: "Primary key uniquely identifying a payment event."
         tests: [unique, not_null]
       - name: order_id
+        description: "Foreign key referencing stg_orders.order_id."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_orders')
+                field: order_id
+      - name: payment_method
+        description: "Payment tender type (credit_card, debit_card, bank_transfer, wallet)."
         tests: [not_null]
       - name: payment_status
+        description: "Ledger transaction status."
         tests:
           - not_null
           - accepted_values:
               arguments:
                 values: ["captured", "authorized", "refunded", "voided"]
+      - name: amount_usd
+        description: "Non-negative transaction amount in USD."
+        tests: [not_null]
+      - name: paid_at
+        description: "Timestamp when the payment event occurred."
+        tests: [not_null]

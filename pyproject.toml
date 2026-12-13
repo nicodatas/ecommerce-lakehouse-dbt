@@ -30,3 +30,6 @@ packages = ["src/ecommerce_lakehouse"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "integration: end-to-end multi-batch DuckDB + dbt integration tests",
+]

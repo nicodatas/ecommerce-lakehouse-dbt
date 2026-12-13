@@ -2,11 +2,45 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+import logging
 import random
 from typing import Final
 
 import pandas as pd
+
+logger = logging.getLogger(__name__)
+
+PRIMARY_KEYS: Final[dict[str, str]] = {
+    "customers": "customer_id",
+    "products": "product_id",
+    "orders": "order_id",
+    "order_items": "order_item_id",
+    "payments": "payment_id",
+}
+
+NON_NULL_COLUMNS: Final[dict[str, tuple[str, ...]]] = {
+    "customers": ("customer_id", "email", "loyalty_tier", "signup_date", "updated_at", "ingest_date"),
+    "products": ("product_id", "sku", "category", "unit_price_usd", "unit_cost_usd", "ingest_date"),
+    "orders": ("order_id", "customer_id", "order_date", "status", "shipping_usd", "updated_at", "ingest_date"),
+    "order_items": ("order_item_id", "order_id", "product_id", "quantity", "unit_price_usd", "discount_usd", "ingest_date"),
+    "payments": ("payment_id", "order_id", "payment_method", "payment_status", "amount_usd", "paid_at", "ingest_date"),
+}
+
+VALID_ENUMS: Final[dict[tuple[str, str], set[str]]] = {
+    ("customers", "loyalty_tier"): {"bronze", "silver", "gold"},
+    ("orders", "status"): {"completed", "pending", "cancelled", "refunded"},
+    ("payments", "payment_status"): {"captured", "authorized", "refunded", "voided"},
+}
+
+
+@dataclass(frozen=True)
+class ValidationReport:
+    row_counts: dict[str, int]
+    duplicate_counts: dict[str, int]
+    extra_columns: dict[str, list[str]]
+    warnings: list[str]
 
 TABLES: Final[tuple[str, ...]] = (
     "customers",
@@ -469,25 +503,104 @@ def generate_batch(batch_date: str, seed: int = 42) -> dict[str, pd.DataFrame]:
     }
 
 
-def validate_batch(tables: dict[str, pd.DataFrame]) -> dict[str, int]:
-    """Validate required schemas, non-empty frames, and non-negative monetary values."""
+def validate_batch_detailed(tables: dict[str, pd.DataFrame]) -> ValidationReport:
+    """Validate schemas, non-null keys, ISO dates, enums, numeric bounds, duplicates, and schema drift."""
     counts: dict[str, int] = {}
+    duplicate_counts: dict[str, int] = {}
+    extra_columns: dict[str, list[str]] = {}
+    warnings: list[str] = []
+
     for table_name in TABLES:
         if table_name not in tables:
             raise ValueError(f"Missing required table: {table_name}")
         df = tables[table_name]
         if df.empty:
             raise ValueError(f"Table {table_name} is empty")
-        missing_cols = REQUIRED_COLUMNS[table_name] - set(df.columns)
+        present_cols = set(df.columns)
+        missing_cols = REQUIRED_COLUMNS[table_name] - present_cols
         if missing_cols:
             raise ValueError(f"Table {table_name} missing columns: {sorted(missing_cols)}")
+
+        extra = sorted(present_cols - REQUIRED_COLUMNS[table_name])
+        if extra:
+            extra_columns[table_name] = extra
+            msg = f"Additive schema evolution detected in {table_name}: extra columns {extra}"
+            warnings.append(msg)
+            logger.warning(msg)
+
+        for col in NON_NULL_COLUMNS[table_name]:
+            if df[col].isna().any():
+                raise ValueError(f"Found null values in required column {table_name}.{col}")
+
+        pk_col = PRIMARY_KEYS[table_name]
+        dup_count = int(df.duplicated(subset=[pk_col]).sum())
+        duplicate_counts[table_name] = dup_count
+        if dup_count > 0:
+            msg = f"Detected {dup_count} duplicate {pk_col} rows in raw {table_name} batch"
+            warnings.append(msg)
+            logger.info(msg)
+
         counts[table_name] = len(df)
 
+    # Validate ISO date & timestamp parseability
+    for table_name, col in (
+        ("customers", "signup_date"),
+        ("customers", "ingest_date"),
+        ("orders", "order_date"),
+        ("orders", "ingest_date"),
+    ):
+        try:
+            for val in tables[table_name][col]:
+                date.fromisoformat(str(val))
+        except ValueError as exc:
+            raise ValueError(f"Invalid ISO date in {table_name}.{col}: {exc}") from exc
+
+    for table_name, col in (
+        ("customers", "updated_at"),
+        ("products", "updated_at"),
+        ("orders", "updated_at"),
+        ("payments", "paid_at"),
+    ):
+        try:
+            for val in tables[table_name][col]:
+                datetime.fromisoformat(str(val))
+        except ValueError as exc:
+            raise ValueError(f"Invalid ISO timestamp in {table_name}.{col}: {exc}") from exc
+
+    # Validate controlled categorical domains
+    for (table_name, col), allowed in VALID_ENUMS.items():
+        actual = {str(v).strip().lower() for v in tables[table_name][col]}
+        unexpected = sorted(actual - allowed)
+        if unexpected:
+            raise ValueError(
+                f"Unexpected values in {table_name}.{col}: {unexpected} (allowed: {sorted(allowed)})"
+            )
+
+    # Validate monetary & quantity bounds
     if (tables["payments"]["amount_usd"] < 0).any():
         raise ValueError("Found negative payment amounts in payments table")
+    if (tables["orders"]["shipping_usd"] < 0).any():
+        raise ValueError("Found negative shipping_usd in orders table")
     if (tables["order_items"]["quantity"] <= 0).any():
         raise ValueError("Found non-positive quantity in order_items table")
+    if (tables["order_items"]["discount_usd"] < 0).any():
+        raise ValueError("Found negative discount_usd in order_items table")
+    gross_lines = tables["order_items"]["quantity"] * tables["order_items"]["unit_price_usd"]
+    if (tables["order_items"]["discount_usd"] > gross_lines + 0.01).any():
+        raise ValueError("Found discount_usd exceeding gross line amount in order_items table")
     if (tables["products"]["unit_price_usd"] <= 0).any():
         raise ValueError("Found non-positive unit_price_usd in products table")
+    if (tables["products"]["unit_cost_usd"] < 0).any():
+        raise ValueError("Found negative unit_cost_usd in products table")
 
-    return counts
+    return ValidationReport(
+        row_counts=counts,
+        duplicate_counts=duplicate_counts,
+        extra_columns=extra_columns,
+        warnings=warnings,
+    )
+
+
+def validate_batch(tables: dict[str, pd.DataFrame]) -> dict[str, int]:
+    """Validate required schemas, bounds, and keys, returning per-table row counts."""
+    return validate_batch_detailed(tables).row_counts

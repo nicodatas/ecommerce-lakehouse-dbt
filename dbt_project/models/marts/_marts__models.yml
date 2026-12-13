@@ -2,46 +2,84 @@ version: 2
 
 models:
   - name: fct_orders
-    description: "Incremental order-level fact table with item totals, payments, and reconciliation status."
+    description: "Incremental order-level fact table with item totals, payment breakdowns, reconciliation status, and effective_ingest_date watermark."
     columns:
       - name: order_id
+        description: "Primary key uniquely identifying an order."
         tests: [unique, not_null]
       - name: customer_id
+        description: "Foreign key referencing dim_customers.customer_id."
         tests:
           - not_null
           - relationships:
               arguments:
                 to: ref('dim_customers')
                 field: customer_id
+      - name: order_date
+        description: "Calendar date the order was placed."
+        tests: [not_null]
       - name: order_total_usd
+        description: "Expected order total (net_items_usd + shipping_usd)."
+        tests: [not_null]
+      - name: net_collected_usd
+        description: "Net cash collected after refunds (captured_amount_usd - refunded_amount_usd)."
+        tests: [not_null]
+      - name: reconciliation_status
+        description: "Order-to-payment reconciliation state."
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["reconciled", "partial_or_pending", "overpaid", "refunded", "cancelled_voided"]
+      - name: effective_ingest_date
+        description: "Latest ingestion partition date across order header, items, and payments."
         tests: [not_null]
 
   - name: dim_customers
-    description: "Customer dimension enriched with lifetime revenue, order frequency, and average order value."
+    description: "Current customer dimension sourced from snap_customers (active SCD2 records) enriched with LTV, order frequency, and AOV."
     columns:
+      - name: customer_sk
+        description: "Surrogate key inherited from snap_customers.dbt_scd_id for the active version."
+        tests: [unique, not_null]
       - name: customer_id
+        description: "Natural customer key."
         tests: [unique, not_null]
       - name: loyalty_tier
+        description: "Active customer loyalty tier."
         tests:
           - not_null
           - accepted_values:
               arguments:
                 values: ["bronze", "silver", "gold"]
+      - name: lifetime_revenue_usd
+        description: "Total completed-order revenue attributed to the customer."
+        tests: [not_null]
 
   - name: dim_products
-    description: "Product dimension with unit margins and completed-order sales metrics."
+    description: "Product dimension with unit margins and completed-order sales performance."
     columns:
       - name: product_id
+        description: "Natural product key."
         tests: [unique, not_null]
       - name: category
+        description: "Merchandising category."
+        tests: [not_null]
+      - name: unit_margin_usd
+        description: "Gross profit per unit (unit_price_usd - unit_cost_usd)."
         tests: [not_null]
 
   - name: mart_monthly_cohorts
-    description: "Monthly customer acquisition cohort retention and revenue mart (completed orders)."
+    description: "Monthly customer acquisition cohort retention and revenue mart based on first completed order month."
     columns:
       - name: cohort_month
+        description: "Month of the customer's first completed order."
         tests: [not_null]
       - name: cohort_index
+        description: "Zero-based months elapsed since cohort_month."
+        tests: [not_null]
+      - name: cohort_size
+        description: "Total distinct customers acquired in cohort_month."
         tests: [not_null]
       - name: retention_rate_pct
+        description: "Percentage of cohort customers active in order_month."
         tests: [not_null]

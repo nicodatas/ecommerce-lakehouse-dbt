@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  test-and-build:
+  lint-and-unit-tests:
     runs-on: ubuntu-latest
 
     steps:
@@ -26,33 +26,45 @@ jobs:
         run: uv sync --all-extras
 
       - name: Run Python unit & DAG integrity tests
-        run: uv run pytest -v
+        run: uv run pytest -v -m "not integration"
 
-      - name: Run 2-batch local ingestion & dbt build (incremental + SCD2 + data quality tests)
+      - name: Lint dbt SQL with SQLFluff
+        run: uv run sqlfluff lint dbt_project/models dbt_project/tests
+
+  integration-and-data-quality:
+    needs: lint-and-unit-tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --all-extras
+
+      - name: Run end-to-end integration tests (3 batches, idempotency, late data, SCD2, full-refresh parity)
+        run: uv run pytest -v -m integration
+
+      - name: Run 3-batch local pipeline & inspect DuckDB audit summary
         env:
           DBT_RAW_PATH: data/raw/ecommerce
           DUCKDB_PATH: data/warehouse/ecommerce.duckdb
         run: |
-          mkdir -p data/warehouse
           uv run python -m ecommerce_lakehouse.ingest --mode local --batch-date 2026-11-01
           uv run dbt build --project-dir dbt_project --profiles-dir dbt_project --target local
           uv run python -m ecommerce_lakehouse.ingest --mode local --batch-date 2026-11-02
           uv run dbt build --project-dir dbt_project --profiles-dir dbt_project --target local
-
-      - name: Verify SCD Type 2 history & incremental fact row counts
-        run: |
-          uv run python -c "
-          import duckdb
-          con = duckdb.connect('data/warehouse/ecommerce.duckdb', read_only=True)
-          orders_total, orders_distinct = con.execute('select count(*), count(distinct order_id) from main_marts.fct_orders').fetchone()
-          assert orders_total == orders_distinct == 485, f'Unexpected fct_orders counts: {orders_total}, {orders_distinct}'
-          hist_closed = con.execute('select count(*) from snapshots.snap_customers where dbt_valid_to is not null').fetchone()[0]
-          assert hist_closed == 10, f'Expected 10 closed SCD2 rows, got {hist_closed}'
-          print(f'Verified: {orders_total} unique orders, {hist_closed} SCD2 historical rows.')
-          "
-
-      - name: Lint dbt SQL with SQLFluff
-        run: uv run sqlfluff lint dbt_project/models dbt_project/tests
+          uv run python -m ecommerce_lakehouse.ingest --mode local --batch-date 2026-11-03
+          uv run dbt build --project-dir dbt_project --profiles-dir dbt_project --target local
+          uv run python -m ecommerce_lakehouse.audit --db-path data/warehouse/ecommerce.duckdb
 
       - name: Generate dbt documentation artifacts
         env:
@@ -60,5 +72,21 @@ jobs:
           DUCKDB_PATH: data/warehouse/ecommerce.duckdb
         run: uv run dbt docs generate --project-dir dbt_project --profiles-dir dbt_project --target local
 
-      - name: Validate Docker image build
+  docker-builds:
+    needs: lint-and-unit-tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate lakehouse pipeline Docker image
         run: docker build -t ecommerce-lakehouse-dbt:ci .
+
+      - name: Validate Airflow Docker image & DAG import
+        run: |
+          docker build -f Dockerfile.airflow -t ecommerce-lakehouse-airflow:ci .
+          docker run --rm \
+            -v "${PWD}/dags:/opt/airflow/dags" \
+            ecommerce-lakehouse-airflow:ci \
+            python -c "from airflow.models import DagBag; bag = DagBag('/opt/airflow/dags', include_examples=False); assert not bag.import_errors, bag.import_errors; assert 'ecommerce_lakehouse_daily' in bag.dags; print('Verified Airflow DAG:', list(bag.dags.keys()))"

@@ -1,7 +1,12 @@
 import pandas as pd
 import pytest
 
-from ecommerce_lakehouse.generator import TABLES, generate_batch, validate_batch
+from ecommerce_lakehouse.generator import (
+    TABLES,
+    generate_batch,
+    validate_batch,
+    validate_batch_detailed,
+)
 
 
 def test_initial_batch_has_all_five_tables_and_deterministic_counts() -> None:
@@ -87,3 +92,41 @@ def test_validate_batch_returns_counts_and_rejects_negative_payment() -> None:
     broken["payments"].loc[0, "amount_usd"] = -10.0
     with pytest.raises(ValueError, match="negative"):
         validate_batch(broken)
+
+
+def test_validate_batch_detailed_reports_duplicates_schema_drift_and_rejects_bad_rows() -> None:
+    batch = generate_batch("2026-11-01", seed=42)
+    report = validate_batch_detailed(batch)
+    assert report.duplicate_counts["orders"] == 3
+    assert report.extra_columns == {}
+
+    # Additive schema evolution is allowed with a warning
+    evolved = {k: v.copy() for k, v in batch.items()}
+    evolved["orders"]["promo_code"] = None
+    evolved_report = validate_batch_detailed(evolved)
+    assert evolved_report.extra_columns == {"orders": ["promo_code"]}
+    assert any("Additive schema evolution" in w for w in evolved_report.warnings)
+
+    # Null primary key rejected
+    null_pk = {k: v.copy() for k, v in batch.items()}
+    null_pk["orders"].loc[0, "order_id"] = None
+    with pytest.raises(ValueError, match="null values"):
+        validate_batch_detailed(null_pk)
+
+    # Invalid ISO date rejected
+    bad_date = {k: v.copy() for k, v in batch.items()}
+    bad_date["orders"].loc[0, "order_date"] = "11/01/2026"
+    with pytest.raises(ValueError, match="Invalid ISO date"):
+        validate_batch_detailed(bad_date)
+
+    # Unexpected enum rejected
+    bad_enum = {k: v.copy() for k, v in batch.items()}
+    bad_enum["orders"].loc[0, "status"] = "chargeback_unknown"
+    with pytest.raises(ValueError, match="Unexpected values"):
+        validate_batch_detailed(bad_enum)
+
+    # Discount exceeding gross line amount rejected
+    bad_discount = {k: v.copy() for k, v in batch.items()}
+    bad_discount["order_items"].loc[0, "discount_usd"] = 99999.0
+    with pytest.raises(ValueError, match="discount_usd exceeding"):
+        validate_batch_detailed(bad_discount)
