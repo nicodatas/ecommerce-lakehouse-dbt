@@ -36,7 +36,7 @@ End-to-end batch data engineering pipeline that ingests Hive-partitioned Parquet
 
 ### AWS S3 Partitioned Parquet (`us-east-2`)
 
-Tested live against a private AWS S3 bucket using a least-privilege, prefix-scoped, TLS-only IAM policy (see [docs/aws-setup-guide.md](docs/aws-setup-guide.md)).
+Tested live against a private AWS S3 bucket using a least-privilege, prefix-scoped, TLS-only IAM policy (see [docs/aws-setup-guide.md](docs/aws-setup-guide.md)). The screenshot below was taken during the initial 2-batch S3 run (`2026-11-01` and `2026-11-02`); the 3-batch run adds `ingest_date=2026-11-03/` alongside `_manifests/`.
 
 ![AWS S3 partitioned Parquet folders](assets/aws-s3-partitions.png)
 
@@ -80,11 +80,11 @@ Running 3 consecutive batches (`2026-11-01` baseline with 3 stale duplicate orde
 
 ## Documentation
 
-- [docs/data-model.md](docs/data-model.md) — Star Schema grains, `DECIMAL(12, 2)` precision, SCD2 rules, and financial reconciliation logic
-- [docs/architecture-decisions.md](docs/architecture-decisions.md) — ADRs (DuckDB + S3 trade-offs, why Glue/Spark were deferred, incremental & Airflow design)
-- [docs/data-quality.md](docs/data-quality.md) — Validation rules, 88 dbt tests, integration tests, and execution auditing
-- [docs/aws-setup-guide.md](docs/aws-setup-guide.md) — Step-by-step AWS S3 Free Tier + prefix-scoped, TLS-only IAM setup & cleanup
-- [docs/troubleshooting.md](docs/troubleshooting.md) — Practical runbook for DuckDB locks, `.env` isolation, S3 errors, and reprocessing
+- [docs/data-model.md](docs/data-model.md): Star Schema grains, `DECIMAL(12, 2)` precision, SCD2 rules, and financial reconciliation logic
+- [docs/architecture-decisions.md](docs/architecture-decisions.md): ADRs (DuckDB + S3 trade-offs, why Glue/Spark were deferred, incremental and Airflow design)
+- [docs/data-quality.md](docs/data-quality.md): Validation rules, 88 dbt tests, integration tests, and execution auditing
+- [docs/aws-setup-guide.md](docs/aws-setup-guide.md): Step-by-step AWS S3 Free Tier + prefix-scoped, TLS-only IAM setup and cleanup
+- [docs/troubleshooting.md](docs/troubleshooting.md): Practical runbook for DuckDB locks, `.env` isolation, S3 errors, and reprocessing
 
 ---
 
