@@ -64,6 +64,18 @@ Running 3 consecutive batches (`2026-11-01` baseline with 3 stale duplicate orde
 
 ---
 
+### Custom SQL Business-Rule Tests (`dbt_project/tests/`)
+
+In addition to schema tests, 5 singular SQL tests guard against silent financial and modeling bugs:
+
+- **`assert_order_payment_reconciliation.sql`:** Fails if a `completed` order's `net_collected_usd` diverges from `order_total_usd` by more than `0.01`, or if `refunded`/`cancelled` orders retain non-zero collected cash.
+- **`assert_order_items_match_orders.sql`:** Fails if `fct_orders` has zero items or `net_items_usd` drifts from the sum of `fct_order_items` (catches fan-out joins or missing line items).
+- **`assert_no_negative_order_amounts.sql`:** Fails if gross, net, shipping, or total order amounts go negative.
+- **`assert_snap_customers_valid_scd2.sql`:** Fails if any `customer_id` lacks exactly 1 active row (`dbt_valid_to is null`), has inverted dates (`dbt_valid_from >= dbt_valid_to`), or has overlapping validity intervals.
+- **`assert_cohort_retention_bounds.sql`:** Fails if `mart_monthly_cohorts` has duplicate `(cohort_month, cohort_index)` keys, negative indexes, retention outside `0–100%`, or `active_customers > cohort_size`.
+
+---
+
 ## Implemented vs. Intentionally Deferred
 
 | Capability | Status | Notes |
