@@ -92,11 +92,8 @@ In addition to schema tests, 5 singular SQL tests guard against silent financial
 
 ## Documentation
 
-- [docs/data-model.md](docs/data-model.md): Star Schema grains, `DECIMAL(12, 2)` precision, SCD2 rules, and financial reconciliation logic
-- [docs/architecture-decisions.md](docs/architecture-decisions.md): ADRs (DuckDB + S3 trade-offs, why Glue/Spark were deferred, incremental and Airflow design)
-- [docs/data-quality.md](docs/data-quality.md): Validation rules, 88 dbt tests, integration tests, and execution auditing
+- [docs/architecture-decisions.md](docs/architecture-decisions.md): Key design trade-offs (DuckDB + S3, deferring Glue/Spark, `effective_ingest_date`, SCD2 `check`, Airflow `max_active_runs=1`)
 - [docs/aws-setup-guide.md](docs/aws-setup-guide.md): Step-by-step AWS S3 Free Tier + prefix-scoped, TLS-only IAM setup and cleanup
-- [docs/troubleshooting.md](docs/troubleshooting.md): Practical runbook for DuckDB locks, `.env` isolation, S3 errors, and reprocessing
 
 ---
 
